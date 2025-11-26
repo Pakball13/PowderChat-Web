@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PowderChat - Messaging App</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+  <div id="root"></div>
+  
+  <script type="module">
+    import React, { useState, useEffect, useRef } from 'https://esm.sh/react@18';
+    import ReactDOM from 'https://esm.sh/react-dom@18';
+    import { Send, Phone, Video, MoreVertical, Search, UserPlus, Image, X, ArrowLeft } from 'https://esm.sh/lucide-react';
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+    import { getDatabase, ref, set, get, onValue } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js';
+
+    // 🔥 FIREBASE CONFIG - ALL SET!
+    const firebaseConfig = {
+      apiKey: "AIzaSyCFN7H18gpW_F_33uFcJElCKA-t7zYvNPY",
+      authDomain: "school-chatapp13.firebaseapp.com",
+      databaseURL: "https://school-chatapp13-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "school-chatapp13",
+      storageBucket: "school-chatapp13.firebasestorage.app",
+      messagingSenderId: "531719227758",
+      appId: "1:531719227758:web:53996a489b41a62795997f"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const database = getDatabase(app);
+
+    function MessagingApp() {
+      const [messages, setMessages] = React.useState({});
+      const [currentChat, setCurrentChat] = React.useState(null);
+      const [inputMessage, setInputMessage] = React.useState('');
+      const [userName, setUserName] = React.useState('');
+      const [userPhone, setUserPhone] = React.useState('');
+      const [userId, setUserId] = React.useState('');
+      const [isSetup, setIsSetup] = React.useState(false);
+      const [contacts, setContacts] = React.useState([]);
+      const [showSidebar, setShowSidebar] = React.useState(true);
+      const [showAddContact, setShowAddContact] = React.useState(false);
+      const [newContactId, setNewContactId] = React.useState('');
+      const messagesEndRef = React.useRef(null);
+      const fileInputRef = React.useRef(null);
+
+      React.useEffect(() => {
+        loadUserData();
+      }, []);
+
+      React.useEffect(() => {
+        if (isSetup) {
+          subscribeToContacts();
+          subscribeToMessages();
+        }
+      }, [isSetup]);
+
+      React.useEffect(() => {
+        scrollToBottom();
+      }, [messages, currentChat]);
+
+      const loadUserData = () => {
+        const storedName = localStorage.getItem('userName');
+        const storedPhone = localStorage.getItem('userPhone');
+        const storedId = localStorage.getItem('userId');
+        
+        if (storedName && storedId) {
+          setUserName(storedName);
+          setUserPhone(storedPhone || '');
+          setUserId(storedId);
+          setIsSetup(true);
+        }
+      };
+
+      const subscribeToContacts = () => {
+        const contactsRef = ref(database, 'contacts');
+        onValue(contactsRef, (snapshot) => {
+          const data = snapshot.val();
+          if (data) {
+            const contactList = Object.values(data).sort((a, b) => b.lastSeen - a.lastSeen);
+            setContacts(contactList);
+          }
+        });
+      };
+
+      const subscribeToMessages = () => {
+        const messagesRef = ref(database, 'messages');
+        onValue(messagesRef, (snapshot) => {
+          const data = snapshot.val();
+          if (data) {
+            const allMsgs = {};
+            Object.values(data).forEach(msg => {
+              const chatId = msg.chatId;
+              if (!allMsgs[chatId]) allMsgs[chatId] = [];
+              allMsgs[chatId].push(msg);
+            });
+            Object.keys(allMsgs).forEach(chatId => {
+              allMsgs[chatId].sort((a, b) => a.timestamp - b.timestamp);
+            });
+            setMessages(allMsgs);
+          }
+        });
+      };
+
+      const scrollToBottom = () => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      };
+
+      const setupUser = async (name, phone) => {
+        if (!name.trim()) return;
+        
+        // Get the next available user number
+        const counterRef = ref(database, 'userCounter');
+        const counterSnapshot = await get(counterRef);
+        const currentCounter = counterSnapshot.exists() ? counterSnapshot.val() : 0;
+        const newCounter = currentCounter + 1;
+        
+        const newUserId = 'user' + newCounter;
+        
+        // Update counter
+        await set(counterRef, newCounter);
+        
+        localStorage.setItem('userName', name.trim());
+        localStorage.setItem('userPhone', phone.trim());
+        localStorage.setItem('userId', newUserId);
+        
+        const contact = {
+          id: newUserId,
+          name: name.trim(),
+          phone: phone.trim(),
+          lastSeen: Date.now()
+        };
+        
+        await set(ref(database, `contacts/${newUserId}`), contact);
+        
+        setUserName(name.trim());
+        setUserPhone(phone.trim());
+        setUserId(newUserId);
+        setIsSetup(true);
+      };
+
+      const addContact = async () => {
+        if (!newContactId.trim()) return;
+        
+        const contactRef = ref(database, `contacts/${newContactId.trim()}`);
+        const snapshot = await get(contactRef);
+        
+        if (snapshot.exists()) {
+          alert('Contact added! They will appear in your chat list.');
+          setShowAddContact(false);
+          setNewContactId('');
+        } else {
+          alert('User ID not found. Make sure they have joined the app first!');
+        }
+      };
+
+      const handleImageUpload = async (e) => {
+        const file = e.target.files[0];
+        if (!file || !currentChat) return;
+
+        if (file.size > 1000000) {
+          alert('Image too large! Please choose an image under 1MB.');
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = async (event) => {
+          const imageData = event.target.result;
+          
+          const message = {
+            id: `msg_${Date.now()}_${Math.random()}`,
+            chatId: currentChat.id,
+            sender: userId,
+            senderName: userName,
+            type: 'image',
+            imageData: imageData,
+            timestamp: Date.now()
+          };
+
+          const messageRef = ref(database, `messages/${message.id}`);
+          await set(messageRef, message);
+
+          const contactRef = ref(database, `contacts/${currentChat.id}`);
+          await set(contactRef, { ...currentChat, lastSeen: Date.now() });
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      };
+
+      const sendMessage = async () => {
+        if (!inputMessage.trim() || !currentChat) return;
+
+        const message = {
+          id: `msg_${Date.now()}_${Math.random()}`,
+          chatId: currentChat.id,
+          sender: userId,
+          senderName: userName,
+          type: 'text',
+          text: inputMessage.trim(),
+          timestamp: Date.now()
+        };
+
+        const messageRef = ref(database, `messages/${message.id}`);
+        await set(messageRef, message);
+
+        const contactRef = ref(database, `contacts/${currentChat.id}`);
+        await set(contactRef, { ...currentChat, lastSeen: Date.now() });
+
+        setInputMessage('');
+      };
+
+      const selectChat = (contact) => {
+        setCurrentChat(contact);
+        setShowSidebar(false);
+      };
+
+      const formatTime = (timestamp) => {
+        const date = new Date(timestamp);
+        return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      };
+
+      const formatDate = (timestamp) => {
+        const date = new Date(timestamp);
+        const today = new Date();
+        if (date.toDateString() === today.toDateString()) return 'Today';
+        const yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+        if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+        return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      };
+
+      if (!isSetup) {
+        return React.createElement('div', { className: "h-screen bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center p-4" },
+          React.createElement('div', { className: "bg-white rounded-lg shadow-2xl p-8 max-w-md w-full" },
+            React.createElement('div', { className: "text-center mb-6" },
+              React.createElement('div', { className: "w-20 h-20 bg-green-500 rounded-full mx-auto mb-4 flex items-center justify-center" },
+                React.createElement(Send, { className: "w-10 h-10 text-white" })
+              ),
+              React.createElement('h1', { className: "text-3xl font-bold text-gray-800 mb-2" }, "Welcome to PowderChat"),
+              React.createElement('p', { className: "text-gray-600" }, "Enter your details to get started")
+            ),
+            React.createElement('div', { className: "space-y-4" },
+              React.createElement('div', null,
+                React.createElement('label', { className: "block text-sm font-medium text-gray-700 mb-2" }, "Name *"),
+                React.createElement('input', {
+                  type: "text",
+                  placeholder: "Your name",
+                  className: "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-green-500 focus:outline-none",
+                  value: userName,
+                  onChange: (e) => setUserName(e.target.value),
+                  onKeyPress: (e) => e.key === 'Enter' && setupUser(userName, userPhone)
+                })
+              ),
+              React.createElement('div', null,
+                React.createElement('label', { className: "block text-sm font-medium text-gray-700 mb-2" },
+                  "Phone Number ",
+                  React.createElement('span', { className: "text-gray-500 text-xs" }, "(Optional)")
+                ),
+                React.createElement('input', {
+                  type: "tel",
+                  placeholder: "+92 300 1234567",
+                  className: "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-green-500 focus:outline-none",
+                  value: userPhone,
+                  onChange: (e) => setUserPhone(e.target.value),
+                  onKeyPress: (e) => e.key === 'Enter' && setupUser(userName, userPhone)
+                })
+              ),
+              React.createElement('button', {
+                onClick: () => setupUser(userName, userPhone),
+                className: "w-full bg-green-500 text-white py-3 rounded-lg font-semibold hover:bg-green-600 transition"
+              }, "Continue")
+            )
+          )
+        );
+      }
+
+      return React.createElement('div', { className: "h-screen bg-gray-100 flex" },
+        // Sidebar
+        React.createElement('div', { className: `${showSidebar ? 'block' : 'hidden'} md:block w-full md:w-96 bg-white border-r flex flex-col` },
+          React.createElement('div', { className: "bg-gray-100 p-4 flex items-center justify-between border-b" },
+            React.createElement('div', { className: "flex items-center space-x-3" },
+              React.createElement('div', { className: "w-10 h-10 bg-green-500 rounded-full flex items-center justify-center text-white font-semibold" },
+                userName[0].toUpperCase()
+              ),
+              React.createElement('div', null,
+                React.createElement('span', { className: "font-semibold text-gray-800 block" }, userName),
+                userPhone && React.createElement('span', { className: "text-xs text-gray-500" }, userPhone)
+              )
+            ),
+            React.createElement('div', { className: "flex space-x-4 text-gray-600" },
+              React.createElement(UserPlus, {
+                className: "w-5 h-5 cursor-pointer hover:text-green-600",
+                onClick: () => setShowAddContact(true),
+                title: "Add Contact"
+              }),
+              React.createElement(MoreVertical, { className: "w-5 h-5 cursor-pointer" })
+            )
+          ),
+          React.createElement('div', { className: "bg-green-50 p-3 border-b" },
+            React.createElement('p', { className: "text-xs text-gray-600 mb-1" }, "Your User ID (share with friends):"),
+            React.createElement('div', { className: "flex items-center justify-between bg-white p-2 rounded" },
+              React.createElement('code', { className: "text-xs text-gray-800 font-mono break-all" }, userId),
+              React.createElement('button', {
+                onClick: () => {
+                  navigator.clipboard.writeText(userId);
+                  alert('User ID copied!');
+                },
+                className: "text-xs bg-green-500 text-white px-2 py-1 rounded hover:bg-green-600 ml-2 flex-shrink-0"
+              }, "Copy")
+            )
+          ),
+          React.createElement('div', { className: "p-3 bg-white border-b" },
+            React.createElement('div', { className: "bg-gray-100 rounded-lg px-4 py-2 flex items-center" },
+              React.createElement(Search, { className: "w-5 h-5 text-gray-500 mr-2" }),
+              React.createElement('input', {
+                type: "text",
+                placeholder: "Search chats",
+                className: "bg-transparent flex-1 outline-none"
+              })
+            )
+          ),
+          React.createElement('div', { className: "flex-1 overflow-y-auto" },
+            contacts.filter(c => c.id !== userId).length === 0 ?
+              React.createElement('div', { className: "p-8 text-center text-gray-500" },
+                React.createElement(UserPlus, { className: "w-16 h-16 mx-auto mb-4 text-gray-300" }),
+                React.createElement('p', { className: "mb-2 font-medium" }, "No chats yet"),
+                React.createElement('p', { className: "text-sm mb-4" }, "Add contacts to start chatting"),
+                React.createElement('button', {
+                  onClick: () => setShowAddContact(true),
+                  className: "bg-green-500 text-white px-4 py-2 rounded-lg hover:bg-green-600 transition"
+                }, "Add Contact")
+              ) :
+              contacts.filter(c => c.id !== userId).map((contact) => {
+                const chatMsgs = messages[contact.id] || [];
+                const lastMsg = chatMsgs[chatMsgs.length - 1];
+                
+                return React.createElement('div', {
+                  key: contact.id,
+                  onClick: () => selectChat(contact),
+                  className: `p-4 flex items-center space-x-3 hover:bg-gray-50 cursor-pointer border-b ${
+                    currentChat?.id === contact.id ? 'bg-gray-50' : ''
+                  }`
+                },
+                  React.createElement('div', { className: "w-12 h-12 bg-green-400 rounded-full flex items-center justify-center text-white font-semibold" },
+                    contact.name[0].toUpperCase()
+                  ),
+                  React.createElement('div', { className: "flex-1 min-w-0" },
+                    React.createElement('div', { className: "flex justify-between items-baseline" },
+                      React.createElement('h3', { className: "font-semibold text-gray-800 truncate" }, contact.name),
+                      React.createElement('span', { className: "text-xs text-gray-500" }, lastMsg ? formatTime(lastMsg.timestamp) : '')
+                    ),
+                    React.createElement('p', { className: "text-sm text-gray-600 truncate" },
+                      lastMsg ? (
+                        lastMsg.type === 'image' ? 
+                          (lastMsg.sender === userId ? 'You: 📷 Photo' : '📷 Photo') :
+                          (lastMsg.sender === userId ? 'You: ' : '') + lastMsg.text
+                      ) : 'No messages yet'
+                    )
+                  )
+                );
+              })
+          )
+        ),
+        // Chat Area
+        React.createElement('div', { className: `${!showSidebar || !currentChat ? 'block' : 'hidden'} md:block flex-1 flex flex-col` },
+          !currentChat ?
+            React.createElement('div', { className: "flex-1 flex items-center justify-center bg-gray-50" },
+              React.createElement('div', { className: "text-center" },
+                React.createElement('div', { className: "w-48 h-48 bg-gray-200 rounded-full mx-auto mb-6 flex items-center justify-center" },
+                  React.createElement(Send, { className: "w-24 h-24 text-gray-400" })
+                ),
+                React.createElement('h2', { className: "text-2xl font-semibold text-gray-700 mb-2" }, "PowderChat Web"),
+                React.createElement('p', { className: "text-gray-500" }, "Select a chat to start messaging")
+              )
+            ) :
+            React.createElement(React.Fragment, null,
+              React.createElement('div', { className: "bg-gray-100 p-4 flex items-center justify-between border-b" },
+                React.createElement('div', { className: "flex items-center space-x-3" },
+                  React.createElement('button', {
+                    onClick: () => setShowSidebar(true),
+                    className: "md:hidden mr-2"
+                  },
+                    React.createElement(ArrowLeft, { className: "w-6 h-6" })
+                  ),
+                  React.createElement('div', { className: "w-10 h-10 bg-green-400 rounded-full flex items-center justify-center text-white font-semibold" },
+                    currentChat.name[0].toUpperCase()
+                  ),
+                  React.createElement('div', null,
+                    React.createElement('h3', { className: "font-semibold text-gray-800" }, currentChat.name),
+                    React.createElement('p', { className: "text-xs text-gray-500" }, "online")
+                  )
+                ),
+                React.createElement('div', { className: "flex space-x-4 text-gray-600" },
+                  React.createElement(Video, { className: "w-5 h-5 cursor-pointer" }),
+                  React.createElement(Phone, { className: "w-5 h-5 cursor-pointer" }),
+                  React.createElement(MoreVertical, { className: "w-5 h-5 cursor-pointer" })
+                )
+              ),
+              React.createElement('div', {
+                className: "flex-1 overflow-y-auto p-4 bg-gray-50",
+                style: { backgroundImage: 'url("data:image/svg+xml,%3Csvg width="100" height="100" xmlns="http://www.w3.org/2000/svg"%3E%3Cpath d="M0 0h100v100H0z" fill="none"/%3E%3Cpath d="M25 25l5 5-5 5m20-10l5 5-5 5" stroke="%23e5e7eb" stroke-width="0.5" fill="none" opacity="0.1"/%3E%3C/svg%3E")' }
+              },
+                (messages[currentChat.id] || []).map((msg, idx) => {
+                  const isOwn = msg.sender === userId;
+                  const showDate = idx === 0 || formatDate(msg.timestamp) !== formatDate(messages[currentChat.id][idx - 1].timestamp);
+
+                  return React.createElement(React.Fragment, { key: msg.id },
+                    showDate && React.createElement('div', { className: "flex justify-center my-4" },
+                      React.createElement('div', { className: "bg-white px-3 py-1 rounded-lg shadow-sm text-xs text-gray-600" },
+                        formatDate(msg.timestamp)
+                      )
+                    ),
+                    React.createElement('div', { className: `flex mb-2 ${isOwn ? 'justify-end' : 'justify-start'}` },
+                      React.createElement('div', { className: `max-w-xs lg:max-w-md xl:max-w-lg px-4 py-2 rounded-lg ${
+                        isOwn ? 'bg-green-500 text-white' : 'bg-white text-gray-800'
+                      } shadow` },
+                        !isOwn && React.createElement('p', { className: "text-xs font-semibold mb-1 text-green-600" }, msg.senderName),
+                        msg.type === 'image' ?
+                          React.createElement('img', {
+                            src: msg.imageData,
+                            alt: "Shared",
+                            className: "rounded max-w-full h-auto",
+                            style: { maxHeight: '300px' }
+                          }) :
+                          React.createElement('p', { className: "break-words" }, msg.text),
+                        React.createElement('p', { className: `text-xs mt-1 ${isOwn ? 'text-green-100' : 'text-gray-500'} text-right` },
+                          formatTime(msg.timestamp)
+                        )
+                      )
+                    )
+                  );
+                }),
+                React.createElement('div', { ref: messagesEndRef })
+              ),
+              React.createElement('div', { className: "bg-gray-100 p-4 flex items-center space-x-2" },
+                React.createElement('button', {
+                  className: "text-gray-600 hover:text-gray-800",
+                  onClick: () => fileInputRef.current?.click()
+                },
+                  React.createElement(Image, { className: "w-6 h-6" })
+                ),
+                React.createElement('input', {
+                  ref: fileInputRef,
+                  type: "file",
+                  accept: "image/*",
+                  className: "hidden",
+                  onChange: handleImageUpload
+                }),
+                React.createElement('input', {
+                  type: "text",
+                  placeholder: "Type a message",
+                  className: "flex-1 px-4 py-2 rounded-lg border border-gray-300 focus:outline-none focus:border-green-500",
+                  value: inputMessage,
+                  onChange: (e) => setInputMessage(e.target.value),
+                  onKeyPress: (e) => e.key === 'Enter' && sendMessage()
+                }),
+                React.createElement('button', {
+                  onClick: sendMessage,
+                  className: "bg-green-500 text-white p-2 rounded-full hover:bg-green-600 transition"
+                },
+                  React.createElement(Send, { className: "w-5 h-5" })
+                )
+              )
+            )
+        ),
+        showAddContact && React.createElement('div', { className: "fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" },
+          React.createElement('div', { className: "bg-white rounded-lg p-6 max-w-md w-full" },
+            React.createElement('div', { className: "flex justify-between items-center mb-4" },
+              React.createElement('h3', { className: "text-xl font-bold text-gray-800" }, "Add Contact"),
+              React.createElement('button', { onClick: () => setShowAddContact(false) },
+                React.createElement(X, { className: "w-6 h-6 text-gray-500" })
+              )
+            ),
+            React.createElement('p', { className: "text-sm text-gray-600 mb-4" },
+              "Ask your friend for their User ID and paste it below"
+            ),
+            React.createElement('input', {
+              type: "text",
+              placeholder: "Paste User ID here",
+              className: "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-green-500 focus:outline-none mb-4",
+              value: newContactId,
+              onChange: (e) => setNewContactId(e.target.value),
+              onKeyPress: (e) => e.key === 'Enter' && addContact()
+            }),
+            React.createElement('button', {
+              onClick: addContact,
+              className: "w-full bg-green-500 text-white py-3 rounded-lg font-semibold hover:bg-green-600 transition"
+            }, "Add Contact")
+          )
+        )
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(MessagingApp));
+  </script>
+</body>
+</html>
